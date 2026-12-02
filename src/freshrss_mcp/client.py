@@ -307,6 +307,7 @@ class FreshRSSClient:
                 categories=item.get("categories", []),
                 origin=item.get("origin"),
                 alternate=item.get("alternate", []),
+                canonical=item.get("canonical", []),
                 crawlTimeMsec=item.get("crawlTimeMsec"),
                 timestampUsec=item.get("timestampUsec"),
             )

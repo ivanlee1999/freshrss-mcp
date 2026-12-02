@@ -62,6 +62,7 @@ class Article(BaseModel):
     categories: List[str] = Field(default_factory=list)
     origin: Optional[dict] = None
     alternate: Optional[List[dict]] = None
+    canonical: Optional[List[dict]] = None
     
     # Computed properties
     crawlTimeMsec: Optional[str] = None
@@ -84,13 +85,20 @@ class Article(BaseModel):
     
     @property
     def url(self) -> Optional[str]:
-        """Get the article URL from alternate links."""
-        if self.alternate:
-            for link in self.alternate:
-                if link.get("type") == "text/html":
-                    return link.get("href")
+        """Get the article URL.
+
+        FreshRSS serves ``stream/contents`` in "compat" mode, which drops the
+        ``type`` key of the ``alternate`` links, so the href is taken without
+        requiring ``type == "text/html"``. A link that does declare a type
+        other than text/html is skipped. ``canonical`` is the fallback.
+        """
+        for links in (self.alternate, self.canonical):
+            for link in links or []:
+                href = link.get("href")
+                if href and link.get("type", "text/html") == "text/html":
+                    return href
         return None
-    
+
     @property
     def feed_title(self) -> Optional[str]:
         """Get the feed title from origin."""
