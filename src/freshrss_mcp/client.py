@@ -39,6 +39,27 @@ class APIError(FreshRSSError):
     pass
 
 
+def stream_path(stream_id: str) -> str:
+    """URL path for a stream id.
+
+    FreshRSS matches ``/stream/contents/feed/<id>`` and
+    ``/stream/contents/user/-/label/<name>`` against the raw request URI, so the
+    fixed prefix keeps its slashes and only the variable part is percent-encoded.
+    """
+    for prefix in ("feed/", "user/-/label/"):
+        if stream_id.startswith(prefix):
+            return prefix + quote(stream_id[len(prefix):], safe="")
+    return quote(stream_id, safe="/")
+
+
+def numeric_feed_id(ref: str) -> Optional[str]:
+    """Return the numeric FreshRSS feed id in ``ref`` ("20" or "feed/20"), else None."""
+    ref = (ref or "").strip()
+    if ref.startswith("feed/"):
+        ref = ref[len("feed/"):]
+    return ref if ref.isdigit() else None
+
+
 class FreshRSSClient:
     """Client for interacting with FreshRSS Google Reader API."""
     
@@ -211,6 +232,29 @@ class FreshRSSClient:
             Subscription(**sub) for sub in data.get("subscriptions", [])
         ])
     
+    async def resolve_feed_id(self, ref: str) -> str:
+        """Resolve a feed reference to its numeric FreshRSS id.
+
+        Accepts the numeric id ("20"), the stream form ("feed/20") or the feed's
+        own URL (matched against the subscription list). FreshRSS only accepts
+        the numeric id in stream and mark-all-as-read requests, and prefixing
+        "feed/" twice ("feed/feed/20") silently matches nothing.
+
+        Raises:
+            FreshRSSError: If the reference matches no subscription
+        """
+        feed_id = numeric_feed_id(ref)
+        if feed_id is not None:
+            return feed_id
+        wanted = (ref or "").strip()
+        if wanted.startswith("feed/"):
+            wanted = wanted[len("feed/"):]
+        wanted = wanted.rstrip("/")
+        for sub in (await self.get_subscription_list()).subscriptions:
+            if wanted and wanted in ((sub.url or "").rstrip("/"), (sub.htmlUrl or "").rstrip("/")):
+                return sub.feed_id
+        raise FreshRSSError(f"No subscription matches feed {ref!r}; use the numeric feed id")
+
     async def get_tag_list(self) -> TagList:
         """Get list of tags/labels/folders.
         
@@ -279,9 +323,7 @@ class FreshRSSClient:
         if include_target:
             params["it"] = include_target
         
-        # URL encode the stream ID and append to endpoint
-        encoded_stream = quote(stream_id, safe="")
-        endpoint = f"reader/api/0/stream/contents/{encoded_stream}"
+        endpoint = f"reader/api/0/stream/contents/{stream_path(stream_id)}"
         
         response = await self._request("GET", endpoint, params=params)
         data = response.json()
@@ -307,6 +349,7 @@ class FreshRSSClient:
                 categories=item.get("categories", []),
                 origin=item.get("origin"),
                 alternate=item.get("alternate", []),
+                canonical=item.get("canonical", []),
                 crawlTimeMsec=item.get("crawlTimeMsec"),
                 timestampUsec=item.get("timestampUsec"),
             )

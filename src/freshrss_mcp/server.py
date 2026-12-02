@@ -35,7 +35,15 @@ class AuthenticateParams(BaseModel):
 class GetArticlesParams(BaseModel):
     """Parameters for fetching articles."""
     folder: Optional[str] = Field(None, description="Folder/label name to filter by")
-    feed_url: Optional[str] = Field(None, description="Feed URL to filter by")
+    feed_id: Optional[str] = Field(
+        None,
+        description="Feed to filter by: its numeric id (the 'id' of freshrss_list_subscriptions, "
+        "also accepted as 'feed/20') or the feed's URL",
+    )
+    feed_url: Optional[str] = Field(
+        None,
+        description="Same as feed_id (kept for compatibility): numeric feed id, 'feed/<id>' or the feed's URL",
+    )
     show_read: bool = Field(False, description="Include read articles")
     starred_only: bool = Field(False, description="Show only starred articles")
     count: int = Field(50, description="Number of articles to fetch (max ~1000)")
@@ -179,7 +187,12 @@ async def freshrss_list_folders() -> Dict[str, Any]:
 
 @mcp.tool()
 async def freshrss_list_subscriptions() -> Dict[str, Any]:
-    """List all subscribed feeds with their folders."""
+    """List all subscribed feeds with their folders.
+
+    'id' and 'feed_id' are the numeric FreshRSS feed id, the value every other tool takes
+    to name a feed. For historical reasons 'feed_url' holds that same id; the feed's real
+    URL is 'url'.
+    """
     try:
         client = await ensure_authenticated()
         subscription_list = await client.get_subscription_list()
@@ -190,6 +203,7 @@ async def freshrss_list_subscriptions() -> Dict[str, Any]:
             subscriptions.append({
                 "title": sub.title,
                 "feed_url": sub.feed_id,
+                "feed_id": sub.feed_id,
                 "id": sub.id,
                 "folders": folders,
                 "url": sub.url,
@@ -212,7 +226,11 @@ async def freshrss_list_subscriptions() -> Dict[str, Any]:
 
 @mcp.tool()
 async def freshrss_get_unread_count() -> Dict[str, Any]:
-    """Get unread counts by feed and folder."""
+    """Get unread counts by feed and folder.
+
+    Each feed entry has 'feed_id' (the numeric FreshRSS feed id) and, for compatibility,
+    'feed_url' with the same value (it is not a URL).
+    """
     try:
         client = await ensure_authenticated()
         unread_counts = await client.get_unread_counts()
@@ -226,6 +244,7 @@ async def freshrss_get_unread_count() -> Dict[str, Any]:
             if count.id.startswith("feed/"):
                 feeds.append({
                     "feed_url": count.id[5:],
+                    "feed_id": count.id[5:],
                     "count": count.count
                 })
             elif count.id.startswith("user/-/label/"):
@@ -252,7 +271,11 @@ async def freshrss_get_unread_count() -> Dict[str, Any]:
 
 @mcp.tool()
 async def freshrss_get_articles(params: GetArticlesParams) -> Dict[str, Any]:
-    """Fetch articles with various filters."""
+    """Fetch articles with various filters.
+
+    To filter by feed pass feed_id (numeric id from freshrss_list_subscriptions) or the
+    feed's URL; a folder is filtered by name with 'folder'.
+    """
     try:
         client = await ensure_authenticated()
         
@@ -261,8 +284,8 @@ async def freshrss_get_articles(params: GetArticlesParams) -> Dict[str, Any]:
             stream_id = "user/-/state/com.google/starred"
         elif params.folder:
             stream_id = f"user/-/label/{params.folder}"
-        elif params.feed_url:
-            stream_id = f"feed/{params.feed_url}"
+        elif params.feed_id or params.feed_url:
+            stream_id = "feed/" + await client.resolve_feed_id(params.feed_id or params.feed_url)
         else:
             stream_id = "user/-/state/com.google/reading-list"
         
@@ -291,6 +314,7 @@ async def freshrss_get_articles(params: GetArticlesParams) -> Dict[str, Any]:
                 "published": article.published.isoformat() if article.published else None,
                 "feed_title": article.feed_title,
                 "feed_url": article.feed_url,
+                "feed_id": article.feed_url,
                 "is_read": article.is_read,
                 "is_starred": article.is_starred,
                 "labels": [cat for cat in article.categories if cat.startswith("user/-/label/")]
